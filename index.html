@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OCEAN DRIFT · медленное течение</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #02111a;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', 'Courier New', monospace;
+        }
+
+        .ocean-frame {
+            background: #043946;
+            padding: 25px;
+            border-radius: 70px 70px 120px 120px;
+            box-shadow:
+                0 30px 40px rgba(0,0,0,0.9),
+                0 0 0 6px #37a3b3,
+                0 0 60px #40f2ff;
+        }
+
+        canvas {
+            display: block;
+            width: 800px;
+            height: 500px;
+            border-radius: 50px 50px 90px 90px;
+            background: #052c36;
+            cursor: none;
+            box-shadow: inset 0 0 120px #02121f;
+        }
+
+        .depth-panel {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 20px;
+            padding: 0 20px;
+            color: #c2f5ff;
+            text-shadow: 0 0 20px #00f7ff;
+            font-size: 28px;
+            font-weight: bold;
+            letter-spacing: 4px;
+        }
+
+        .pearl-count {
+            background: #0d4452;
+            padding: 12px 35px;
+            border-radius: 100px;
+            border: 2px solid #88f7ff;
+            box-shadow: 0 0 30px #5df0ff;
+            color: #fffbc2;
+            font-size: 32px;
+        }
+
+        .reset-deep {
+            background: transparent;
+            border: 3px solid #4afcff;
+            color: #bcffff;
+            font-size: 28px;
+            padding: 10px 35px;
+            border-radius: 80px;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 0 25px cyan;
+            transition: 0.2s;
+            backdrop-filter: blur(3px);
+        }
+
+        .reset-deep:hover {
+            background: #1fc0b5;
+            color: #021e29;
+            border-color: #fff2a3;
+            box-shadow: 0 0 80px gold;
+        }
+
+        .whisper {
+            color: #6fa9b5;
+            text-align: center;
+            margin-top: 12px;
+            font-size: 18px;
+            text-transform: uppercase;
+            opacity: 0.9;
+            letter-spacing: 3px;
+        }
+    </style>
+</head>
+<body>
+    <div class="ocean-frame">
+        <canvas id="abyssCanvas" width="800" height="500"></canvas>
+        <div class="depth-panel">
+            <div class="pearl-count" id="pearlDisplay">⚬⚬⚬</div>
+            <button class="reset-deep" id="diveReset">⟲ течение</button>
+        </div>
+        <div class="whisper">~ плыви медленно · собирай жемчуг · ускользай от теней ~</div>
+    </div>
+    <script>
+        (function() {
+            const canvas = document.getElementById('abyssCanvas');
+            const ctx = canvas.getContext('2d');
+            const pearlSpan = document.getElementById('pearlDisplay');
+
+            // ========== ГЛУБИННЫЕ НАСТРОЙКИ ==========
+            const COLORS = {
+                DEEP: '#02212b',
+                MID: '#0c4d5a',
+                LIGHT: '#27bfd1',
+                PEARL: '#fff6cf',
+                SHADOW: '#1f5468',
+                RAY_BODY: '#7ac6da',
+                RAY_WING: '#a6def5'
+            };
+
+            // ========== ИГРОК (МЕДЛЕННЫЙ СКАТ) ==========
+            let ray = {
+                x: 400,
+                y: 250,
+                vx: 0,
+                vy: 0,
+                targetX: 400,
+                targetY: 250,
+                radius: 22,
+                angle: 0,
+                wingFlap: 0
+            };
+
+            // ========== ЖЕМЧУГ ==========
+            let pearls = [];
+            const MAX_PEARLS = 14;
+            for (let i = 0; i < MAX_PEARLS; i++) {
+                pearls.push({
+                    x: 70 + Math.random() * 660,
+                    y: 50 + Math.random() * 380,
+                    collected: false,
+                    glow: Math.random() * 2,
+                    size: 8 + Math.random() * 8
+                });
+            }
+
+            // ========== ТЕНИ (МЕДУЗЫ) ==========
+            let shadows = [];
+            for (let j = 0; j < 3; j++) {
+                shadows.push({
+                    x: 200 + Math.random() * 500,
+                    y: 100 + Math.random() * 300,
+                    radius: 30,
+                    speedX: (Math.random() - 0.5) * 0.3,
+                    speedY: (Math.random() - 0.5) * 0.25,
+                    phase: Math.random() * 100
+                });
+            }
+
+            // ========== СЧЁТ ==========
+            let pearlsCollected = 0;
+            let message = "";
+            let messageTimer = 0;
+
+            function updatePearlDisplay() {
+                let symbols = '';
+                for (let i=0; i<pearlsCollected; i++) symbols += '⚬';
+                if (pearlsCollected === 0) symbols = '⚬⚬⚬';
+                pearlSpan.textContent = symbols.padEnd(10, ' ').slice(0, 6);
+            }
+
+            // ========== ДВИЖЕНИЕ МЫШИ (ПЛАВНОЕ) ==========
+            canvas.addEventListener('mousemove', (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+
+                let targetX = (e.clientX - rect.left) * scaleX;
+                let targetY = (e.clientY - rect.top) * scaleY;
+
+                // мягкие границы
+                ray.targetX = Math.min(760, Math.max(40, targetX));
+                ray.targetY = Math.min(460, Math.max(40, targetY));
+            });
+
+            // ========== СБРОС ==========
+            document.getElementById('diveReset').addEventListener('click', () => {
+                pearlsCollected = 0;
+                ray.x = 400;
+                ray.y = 250;
+                ray.vx = 0;
+                ray.vy = 0;
+                ray.targetX = 400;
+                ray.targetY = 250;
+
+                pearls = [];
+                for (let i = 0; i < MAX_PEARLS; i++) {
+                    pearls.push({
+                        x: 70 + Math.random() * 660,
+                        y: 50 + Math.random() * 380,
+                        collected: false,
+                        glow: Math.random() * 2,
+                        size: 8 + Math.random() * 8
+                    });
+                }
+
+                shadows = [];
+                for (let j = 0; j < 3; j++) {
+                    shadows.push({
+                        x: 200 + Math.random() * 500,
+                        y: 100 + Math.random() * 300,
+                        radius: 30,
+                        speedX: (Math.random() - 0.5) * 0.3,
+                        speedY: (Math.random() - 0.5) * 0.25,
+                        phase: Math.random() * 100
+                    });
+                }
+
+                message = "🌊 новое течение";
+                messageTimer = 1.8;
+                updatePearlDisplay();
+            });
+
+            // ========== СТОЛКНОВЕНИЯ ==========
+            function checkCollisions() {
+                // сбор жемчуга
+                for (let p of pearls) {
+                    if (p.collected) continue;
+                    const dx = p.x - ray.x;
+                    const dy = p.y - ray.y;
+                    const dist = Math.sqrt(dx*dx + dy*dy);
+                    if (dist < ray.radius + p.size/2) {
+                        p.collected = true;
+                        pearlsCollected++;
+                        message = "✨ жемчуг +1";
+                        messageTimer = 1.2;
+                        updatePearlDisplay();
+
+                        // новый жемчуг
+                        if (pearlsCollected < 40) {
+                            pearls.push({
+                                x: 30 + Math.random() * 740,
+                                y: 30 + Math.random() * 440,
+                                collected: false,
+                                glow: Math.random() * 2,
+                                size: 7 + Math.random() * 9
+                            });
+                        }
+                    }
+                }
+
+                // тени (касание = потеря)
+                for (let s of shadows) {
+                    const dx = s.x - ray.x;
+                    const dy = s.y - ray.y;
+                    const dist = Math.sqrt(dx*dx + dy*dy);
+                    if (dist < s.radius + ray.radius - 5) {
+                        if (pearlsCollected > 0) {
+                            pearlsCollected = Math.max(0, pearlsCollected - 2);
+                            message = "🌑 тень...";
+                            messageTimer = 1.5;
+                            updatePearlDisplay();
+
+                            // мягкий отброс
+                            ray.vx -= dx * 0.15;
+                            ray.vy -= dy * 0.15;
+
+                            s.x += dx * 0.2;
+                            s.y += dy * 0.2;
+                        }
+                    }
+                }
+            }
+
+            // ========== ОБНОВЛЕНИЕ (ОЧЕНЬ ПЛАВНОЕ) ==========
+            function updateGame() {
+                if (messageTimer > 0) {
+                    messageTimer -= 0.016;
+                }
+
+                // плавное ускорение к цели (МЕДЛЕННО)
+                ray.vx += (ray.targetX - ray.x) * 0.012;
+                ray.vy += (ray.targetY - ray.y) * 0.012;
+
+                // сильное торможение (вода)
+                ray.vx *= 0.94;
+                ray.vy *= 0.94;
+
+                // движение
+                ray.x += ray.vx;
+                ray.y += ray.vy;
+
+                // границы
+                ray.x = Math.min(780, Math.max(20, ray.x));
+                ray.y = Math.min(480, Math.max(20, ray.y));
+
+                // угол поворота
+                if (Math.abs(ray.vx) > 0.1 || Math.abs(ray.vy) > 0.1) {
+                    ray.angle = Math.atan2(ray.vy, ray.vx);
+                }
+
+                // взмах крыльев
+                ray.wingFlap += 0.06;
+
+                // движение теней (очень ленивое)
+                for (let s of shadows) {
+                    s.x += s.speedX + Math.sin(Date.now()*0.0006 + s.phase) * 0.1;
+                    s.y += s.speedY + Math.cos(Date.now()*0.0007 + s.phase) * 0.1;
+
+                    if (s.x < 30 || s.x > 770) s.speedX *= -0.9;
+                    if (s.y < 30 || s.y > 470) s.speedY *= -0.9;
+
+                    s.x = Math.min(770, Math.max(30, s.x));
+                    s.y = Math.min(470, Math.max(30, s.y));
+                }
+
+                checkCollisions();
+            }
+
+            // ========== ОТРИСОВКА ==========
+            function draw() {
+                ctx.clearRect(0, 0, 800, 500);
+
+                // глубинный градиент
+                const grad = ctx.createLinearGradient(0, 0, 0, 500);
+                grad.addColorStop(0, '#0b3440');
+                grad.addColorStop(0.5, '#06222b');
+                grad.addColorStop(1, '#031218');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 800, 500);
+
+                // лучи
+                ctx.shadowColor = '#7cf7ff';
+                ctx.shadowBlur = 25;
+                for (let i=0; i<6; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(120 + i*120, 0);
+                    ctx.lineTo(70 + i*110, 500);
+                    ctx.strokeStyle = 'rgba(110, 255, 255, 0.03)';
+                    ctx.lineWidth = 18;
+                    ctx.stroke();
+                }
+
+                // жемчуг
+                for (let p of pearls) {
+                    if (p.collected) continue;
+                    const glow = 0.7 + 0.5 * Math.sin(Date.now()*0.004 + p.glow);
+                    ctx.shadowColor = '#fffed3';
+                    ctx.shadowBlur = 30 + 12 * Math.sin(Date.now()*0.005 + p.glow);
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size * 0.6, 0, Math.PI*2);
+                    ctx.fillStyle = `rgba(255, 249, 200, ${glow})`;
+                    ctx.fill();
+                    ctx.shadowBlur = 12;
+                    ctx.beginPath();
+                    ctx.arc(p.x-2, p.y-2, p.size*0.2, 0, Math.PI*2);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fill();
+                }
+
+                // тени
+                for (let s of shadows) {
+                    ctx.shadowColor = '#205b6b';
+                    ctx.shadowBlur = 45;
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, s.radius, 0, Math.PI*2);
+                    ctx.fillStyle = 'rgba(16, 78, 90, 0.55)';
+                    ctx.fill();
+
+                    ctx.shadowBlur = 30;
+                    ctx.beginPath();
+                    ctx.arc(s.x-5, s.y-4, s.radius-7, 0, Math.PI*2);
+                    ctx.fillStyle = 'rgba(28, 105, 115, 0.45)';
+                    ctx.fill();
+
+                    // глаза тени
+                    ctx.shadowBlur = 0;
+                    ctx.fillStyle = '#bde4e8';
+                    ctx.beginPath();
+                    ctx.arc(s.x-10, s.y-8, 5, 0, Math.PI*2);
+                    ctx.fill();
+                    ctx.fillStyle = '#03262e';
+                    ctx.beginPath();
+                    ctx.arc(s.x-12, s.y-10, 2, 0, Math.PI*2);
+                    ctx.fill();
+                }
+
+                // СКАТ (медленный красавец)
+                ctx.shadowColor = '#9df0ff';
+                ctx.shadowBlur = 55;
+
+                // тело
+                ctx.beginPath();
+                ctx.ellipse(ray.x, ray.y, ray.radius+5, ray.radius*0.6, ray.angle, 0, Math.PI*2);
+                ctx.fillStyle = COLORS.RAY_BODY;
+                ctx.fill();
+
+                // крылья
+                ctx.shadowBlur = 60;
+                ctx.beginPath();
+                ctx.ellipse(
+                    ray.x - 14 * Math.cos(ray.angle) + 6 * Math.sin(ray.wingFlap),
+                    ray.y - 14 * Math.sin(ray.angle) + 4 * Math.cos(ray.wingFlap),
+                    20, 9, ray.angle+0.2, 0, Math.PI*2
+                );
+                ctx.fillStyle = COLORS.RAY_WING;
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.ellipse(
+                    ray.x + 14 * Math.cos(ray.angle) + 6 * Math.sin(ray.wingFlap+2),
+                    ray.y + 14 * Math.sin(ray.angle) + 4 * Math.cos(ray.wingFlap+2),
+                    20, 9, ray.angle-0.2, 0, Math.PI*2
+                );
+                ctx.fill();
+
+                // глаза
+                ctx.shadowBlur = 12;
+                ctx.fillStyle = '#0a1c24';
+                ctx.beginPath();
+                ctx.arc(ray.x + 5, ray.y - 6, 5, 0, Math.PI*2);
+                ctx.fill();
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(ray.x + 3, ray.y - 8, 2, 0, Math.PI*2);
+                ctx.fill();
+
+                // сообщение
+                if (messageTimer > 0) {
+                    ctx.shadowBlur = 45;
+                    ctx.font = 'bold 36px "Courier New", monospace';
+                    ctx.fillStyle = `rgba(240, 255, 190, ${messageTimer})`;
+                    ctx.fillText(message, 190, 130);
+                }
+
+                requestAnimationFrame(draw);
+                updateGame();
+            }
+
+            draw();
+            updatePearlDisplay();
+        })();
+    </script>
+</body>
+</html>
